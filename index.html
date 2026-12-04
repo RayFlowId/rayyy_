@@ -1,1 +1,865 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASCII Bouquet — For Nana</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,400&family=JetBrains+Mono:wght@500;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: #030305;
+      color: #f4f4f6;
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      max-width: 430px;
+      max-height: 860px;
+      background: radial-gradient(circle at 50% 42%, #191120 0%, #050408 78%);
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Teks Penerima ("for nana") */
+    .dedication {
+      position: absolute;
+      left: 50%;
+      top: 73%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 1s ease, top 1.6s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 5;
+      width: 85%;
+    }
+
+    .dedication.visible {
+      opacity: 1;
+    }
+
+    .dedication.centered {
+      top: 50%;
+    }
+
+    .dedication .prefix {
+      display: block;
+      font-style: italic;
+      font-size: 22px;
+      color: rgba(248, 245, 250, 0.9);
+      letter-spacing: 0.6px;
+      margin-bottom: -6px;
+    }
+
+    .dedication .recipient {
+      display: block;
+      font-size: 42px;
+      font-weight: 500;
+      color: #ffffff;
+      letter-spacing: 0.5px;
+      text-shadow: 0 0 28px rgba(255, 180, 225, 0.45);
+    }
+
+    /* Petunjuk interaksi di bagian bawah */
+    .hint-bar {
+      position: absolute;
+      bottom: 34px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      letter-spacing: 1.5px;
+      color: rgba(255, 255, 255, 0.36);
+      white-space: nowrap;
+      opacity: 0;
+      transition: opacity 0.8s ease;
+      z-index: 6;
+      pointer-events: none;
+    }
+
+    .hint-bar.visible {
+      opacity: 1;
+    }
+
+    /* Tombol ulang di pojok kanan atas */
+    .top-controls {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      z-index: 10;
+    }
+
+    .icon-btn {
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: rgba(255, 255, 255, 0.8);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+    }
+
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.18);
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="stage" id="stage">
+    <canvas id="scene"></canvas>
+
+    <div class="top-controls">
+      <button class="icon-btn" id="replayBtn" title="Ulangi Animasi">↻</button>
+    </div>
+
+    <div class="dedication" id="dedication">
+      <span class="prefix">for</span>
+      <span class="recipient">nana</span>
+    </div>
+
+    <div class="hint-bar" id="hintBar">tap a bud &nbsp;&middot;&nbsp; hold &nbsp;&middot;&nbsp; swipe</div>
+  </div>
+
+  <script>
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+    const dedication = document.getElementById('dedication');
+    const hintBar = document.getElementById('hintBar');
+
+    // Offscreen canvas untuk lukisan botani beresolusi tinggi
+    const offCanvas = document.createElement('canvas');
+    const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+
+    let W = stage.clientWidth;
+    let H = stage.clientHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    // Grid ultra-rapat (2.7px) agar detail kelopak menyatu seperti foto/lukisan
+    const GRID = 2.7;
+    const ASCII_RAMP = ['·', ':', ';', '+', '*', 'x', 'X', '#', '%', '@', '&'];
+
+    function resize() {
+      W = stage.clientWidth;
+      H = stage.clientHeight;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      offCanvas.width = Math.floor(W / GRID);
+      offCanvas.height = Math.floor(H / GRID);
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    // Komposisi buket berlapis (kuncup atas, lily pink utama, lily putih, & baby's breath)
+    const bouquet = [
+      // Kuncup-kuncup di puncak buket (bisa di-tap untuk mekar)
+      { xOff: -48, yOff: -222, ctrlX: -26, size: 30, rot: -0.36, scaleY: 0.90, type: 'bud', delay: 1.5, bloom: 0, targetBloom: 0.24 },
+      { xOff:   6, yOff: -234, ctrlX:   3, size: 32, rot:  0.03, scaleY: 0.92, type: 'bud', delay: 1.6, bloom: 0, targetBloom: 0.28 },
+      { xOff:  48, yOff: -216, ctrlX:  26, size: 30, rot:  0.34, scaleY: 0.90, type: 'bud', delay: 1.7, bloom: 0, targetBloom: 0.24 },
+
+      // Lily Pink Lapis Atas-Belakang
+      { xOff: -32, yOff: -172, ctrlX: -22, size: 62, rot: -0.24, scaleY: 0.88, type: 'pink', delay: 1.8, bloom: 0, targetBloom: 1.0 },
+      { xOff:  52, yOff: -162, ctrlX:  30, size: 60, rot:  0.32, scaleY: 0.86, type: 'pink', delay: 1.95, bloom: 0, targetBloom: 1.0 },
+
+      // Lily Pink Utama Besar di Tengah (Fokus Utama Buket)
+      { xOff: -62, yOff: -116, ctrlX: -38, size: 68, rot: -0.38, scaleY: 0.90, type: 'pink', delay: 2.1, bloom: 0, targetBloom: 1.0 },
+      { xOff:  10, yOff: -112, ctrlX:   6, size: 75, rot:  0.05, scaleY: 0.95, type: 'pink', delay: 2.2, bloom: 0, targetBloom: 1.0 },
+      { xOff:  76, yOff: -114, ctrlX:  44, size: 64, rot:  0.42, scaleY: 0.88, type: 'pink', delay: 2.3, bloom: 0, targetBloom: 1.0 },
+
+      // Lily Putih Mekar di Sisi Bawah Kiri, Kanan, & Tengah
+      { xOff: -90, yOff: -74,  ctrlX: -56, size: 55, rot: -0.68, scaleY: 0.84, type: 'white', delay: 2.45, bloom: 0, targetBloom: 1.0 },
+      { xOff:  92, yOff: -72,  ctrlX:  56, size: 55, rot:  0.70, scaleY: 0.84, type: 'white', delay: 2.55, bloom: 0, targetBloom: 1.0 },
+      { xOff:  14, yOff: -58,  ctrlX:   8, size: 53, rot:  0.10, scaleY: 0.86, type: 'white', delay: 2.65, bloom: 0, targetBloom: 1.0 },
+    ];
+
+    // Gugusan bunga kecil pelengkap (Baby's Breath / Gypsophila) di sela-sela buket
+    const babysBreath = [
+      { xOff: -76, yOff: -145, count: 9 },
+      { xOff:  82, yOff: -142, count: 9 },
+      { xOff: -16, yOff: -142, count: 8 },
+      { xOff:  34, yOff: -135, count: 8 },
+      { xOff: -45, yOff: -80,  count: 8 },
+      { xOff:  54, yOff: -78,  count: 8 },
+      { xOff: -98, yOff: -108, count: 7 },
+      { xOff: 102, yOff: -105, count: 7 },
+    ].map(cluster => ({
+      ...cluster,
+      blossoms: Array.from({ length: cluster.count }, (_, i) => ({
+        dx: Math.cos(i * 2.1) * (8 + (i % 3) * 6),
+        dy: Math.sin(i * 2.1) * (8 + (i % 3) * 6),
+        r: 2.4 + (i % 2) * 1.1
+      }))
+    }));
+
+    let rainDrops = [];
+    let ambientDust = [];
+    let textSwirl = [];
+    let fallingCells = [];
+
+    let startTime = performance.now();
+    let isHolding = false;
+    let swipeWind = 0;
+    let manualDissolve = false;
+
+    function initScene() {
+      startTime = performance.now();
+      manualDissolve = false;
+      fallingCells = [];
+      dedication.classList.remove('visible', 'centered');
+      hintBar.classList.remove('visible');
+
+      bouquet.forEach(f => {
+        f.bloom = 0;
+        f.targetBloom = f.type === 'bud' ? 0.24 : 1.0;
+      });
+
+      rainDrops = Array.from({ length: 55 }, () => ({
+        x: W * 0.1 + Math.random() * W * 0.8,
+        y: -Math.random() * H * 0.6,
+        len: 10 + Math.floor(Math.random() * 14),
+        speed: 6 + Math.random() * 6,
+        alpha: 0.45 + Math.random() * 0.55
+      }));
+
+      ambientDust = Array.from({ length: 85 }, () => ({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: Math.random() > 0.7 ? 1.5 : 0.9,
+        pink: Math.random() > 0.45,
+        phase: Math.random() * Math.PI * 2,
+        vy: -0.14 - Math.random() * 0.22
+      }));
+
+      textSwirl = Array.from({ length: 110 }, (_, i) => ({
+        angle: (i / 110) * Math.PI * 4,
+        radius: 12 + Math.random() * 80,
+        char: ASCII_RAMP[Math.floor(Math.random() * 5)]
+      }));
+    }
+
+    initScene();
+
+    // Menggambar 1 kelopak lily dengan tepi bergelombang (ruffled), bayangan volumetrik, tulang tengah, & bintik
+    function drawPhotoRealisticPetal(g, len, wid, type, isInner, petalIndex) {
+      g.save();
+
+      // Bayangan lembut di bawah kelopak dalam agar tumpukan kelopak terlihat 3D nyata
+      if (isInner) {
+        g.shadowColor = 'rgba(20, 4, 15, 0.65)';
+        g.shadowBlur = 6;
+        g.shadowOffsetX = 1;
+        g.shadowOffsetY = 2;
+      }
+
+      // Bentuk kelopak lanset berlekuk (ruffled edges) menggunakan segmen kurva halus
+      g.beginPath();
+      g.moveTo(0, 0);
+      const steps = 16;
+      // Sisi atas kelopak
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const envelope = Math.pow(Math.sin(t * Math.PI), 0.72);
+        const ruffle = Math.sin(t * Math.PI * 4 + petalIndex) * 0.08 * t;
+        const x = t * len;
+        const y = -(wid * envelope * (1 + ruffle));
+        g.lineTo(x, y);
+      }
+      // Sisi bawah kelopak kembali ke pangkal
+      for (let s = steps - 1; s >= 0; s--) {
+        const t = s / steps;
+        const envelope = Math.pow(Math.sin(t * Math.PI), 0.72);
+        const ruffle = Math.cos(t * Math.PI * 4 + petalIndex) * 0.08 * t;
+        const x = t * len;
+        const y = (wid * envelope * (1 + ruffle));
+        g.lineTo(x, y);
+      }
+      g.closePath();
+
+      // Gradasi warna volumetrik 5 titik (dari pangkal limau -> tengah pekat -> tepi terang)
+      const grad = g.createLinearGradient(0, 0, len, 0);
+      if (type === 'white') {
+        grad.addColorStop(0.0,  '#a6e36b'); // Tenggorokan hijau limau alami
+        grad.addColorStop(0.20, '#dcf2e0');
+        grad.addColorStop(0.55, isInner ? '#ffffff' : '#dce6df');
+        grad.addColorStop(0.85, '#f2fff6');
+        grad.addColorStop(1.0,  '#ffffff');
+      } else {
+        grad.addColorStop(0.0,  '#b8eb75'); // Pangkal hijau-kuning khas lily
+        grad.addColorStop(0.16, '#f78ec2');
+        grad.addColorStop(0.48, isInner ? '#e62e8a' : '#b81868');
+        grad.addColorStop(0.80, '#ff80bf');
+        grad.addColorStop(0.95, '#ffd9ec');
+        grad.addColorStop(1.0,  '#ffffff'); // Pinggiran putih tipis khas Stargazer Lily
+      }
+
+      g.fillStyle = grad;
+      g.fill();
+
+      // Matikan shadow untuk detail garis di atas kelopak
+      g.shadowBlur = 0;
+      g.shadowOffsetX = 0;
+      g.shadowOffsetY = 0;
+
+      // Highlight tepi kelopak yang berkilau
+      g.lineWidth = 1.0;
+      g.strokeStyle = type === 'white'
+        ? 'rgba(255, 255, 255, 0.9)'
+        : 'rgba(255, 230, 244, 0.85)';
+      g.stroke();
+
+      // Alur tulang tengah kelopak (midrib) 3D
+      g.beginPath();
+      g.moveTo(len * 0.06, 0);
+      g.quadraticCurveTo(len * 0.5, wid * 0.04, len * 0.92, 0);
+      g.lineWidth = 1.5;
+      g.strokeStyle = type === 'white'
+        ? 'rgba(165, 220, 155, 0.8)'
+        : 'rgba(155, 12, 78, 0.8)';
+      g.stroke();
+
+      // Garis highlight tipis di samping tulang tengah agar terlihat cembung
+      g.beginPath();
+      g.moveTo(len * 0.12, -1.2);
+      g.lineTo(len * 0.82, -0.8);
+      g.lineWidth = 0.7;
+      g.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      g.stroke();
+
+      // Bintik-bintik papila gelap khas Stargazer Lily di area pangkal-tengah
+      if (type === 'pink' && len > 10) {
+        g.fillStyle = '#5c042d';
+        const spots = [
+          [0.24, -0.15], [0.28, 0.12], [0.33, -0.22], [0.36, 0.18],
+          [0.40, -0.08], [0.44, 0.14], [0.47, -0.19], [0.51, 0.07],
+          [0.31, -0.03], [0.39, 0.24], [0.45, -0.25], [0.54, -0.11]
+        ];
+        for (let [sx, sy] of spots) {
+          g.beginPath();
+          g.ellipse(len * sx, wid * sy, 1.05, 0.65, 0.2, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+
+      g.restore();
+    }
+
+    // Menggambar seluruh buket bunga realistis ke offscreen canvas
+    function drawBouquetToOffscreen(growth, wind, elapsed) {
+      const ow = offCanvas.width;
+      const oh = offCanvas.height;
+      offCtx.clearRect(0, 0, ow, oh);
+
+      const scale = 1 / GRID;
+      offCtx.save();
+      offCtx.scale(scale, scale);
+
+      const baseX = W * 0.5;
+      const baseY = H * 0.59;
+
+      // 0. Siluet kertas pembungkus buket transparan halus (wrapping paper) di latar belakang
+      if (growth > 0.3) {
+        const wrapAlpha = Math.min(0.22, (growth - 0.3) * 0.35);
+        offCtx.save();
+        offCtx.beginPath();
+        offCtx.moveTo(baseX - 18, baseY + 32);
+        offCtx.lineTo(baseX - 128 * growth, baseY - 135 * growth);
+        offCtx.quadraticCurveTo(baseX, baseY - 255 * growth, baseX + 128 * growth, baseY - 135 * growth);
+        offCtx.lineTo(baseX + 18, baseY + 32);
+        offCtx.closePath();
+        const wrapGrad = offCtx.createLinearGradient(baseX, baseY - 240, baseX, baseY + 30);
+        wrapGrad.addColorStop(0, `rgba(255, 220, 240, ${wrapAlpha})`);
+        wrapGrad.addColorStop(0.6, `rgba(180, 150, 200, ${wrapAlpha * 0.6})`);
+        wrapGrad.addColorStop(1, `rgba(120, 160, 130, ${wrapAlpha * 0.8})`);
+        offCtx.fillStyle = wrapGrad;
+        offCtx.fill();
+        offCtx.lineWidth = 1.0;
+        offCtx.strokeStyle = `rgba(255, 230, 245, ${wrapAlpha * 1.4})`;
+        offCtx.stroke();
+        offCtx.restore();
+      }
+
+      // 1. Gambar batang melengkung & daun-daun lily rimbun
+      bouquet.forEach((f, idx) => {
+        const sway = Math.sin(elapsed * 1.4 + idx) * 5 + wind;
+        const endX = baseX + (f.xOff + sway) * growth;
+        const endY = baseY + f.yOff * growth;
+        const cpX = baseX + (f.ctrlX + sway * 0.5) * growth;
+        const cpY = baseY + f.yOff * 0.52 * growth;
+
+        offCtx.beginPath();
+        offCtx.moveTo(baseX, baseY + 38 * growth);
+        offCtx.quadraticCurveTo(cpX, cpY, endX, endY);
+        offCtx.lineWidth = 4.8;
+        offCtx.lineCap = 'round';
+        const stemGrad = offCtx.createLinearGradient(baseX, baseY + 35, endX, endY);
+        stemGrad.addColorStop(0, '#328a1d');
+        stemGrad.addColorStop(0.6, '#58c430');
+        stemGrad.addColorStop(1, '#9cf759');
+        offCtx.strokeStyle = stemGrad;
+        offCtx.stroke();
+
+        // Daun-daun lanset panjang dengan tulang daun tengah
+        if (growth > 0.35) {
+          const leafProgress = Math.min(1, (growth - 0.35) / 0.65);
+          [0.32, 0.58, 0.76].forEach((t, lIdx) => {
+            const mt = 1 - t;
+            const lx = mt * mt * baseX + 2 * mt * t * cpX + t * t * endX;
+            const ly = mt * mt * (baseY + 24) + 2 * mt * t * cpY + t * t * endY;
+            const side = (idx + lIdx) % 2 === 0 ? 1 : -1;
+            const leafAngle = -Math.PI / 2 + side * (0.62 + lIdx * 0.08) + sway * 0.01;
+            const leafLen = (38 - lIdx * 5) * leafProgress;
+            const leafWid = (9.5 - lIdx * 1.2) * leafProgress;
+
+            offCtx.save();
+            offCtx.translate(lx, ly);
+            offCtx.rotate(leafAngle);
+            offCtx.beginPath();
+            offCtx.moveTo(0, 0);
+            offCtx.quadraticCurveTo(leafLen * 0.42, -leafWid, leafLen, 0);
+            offCtx.quadraticCurveTo(leafLen * 0.42,  leafWid, 0, 0);
+            const lGrad = offCtx.createLinearGradient(0, 0, leafLen, 0);
+            lGrad.addColorStop(0, '#2d7d19');
+            lGrad.addColorStop(0.6, '#57c22d');
+            lGrad.addColorStop(1, '#a4fa64');
+            offCtx.fillStyle = lGrad;
+            offCtx.fill();
+
+            // Tulang daun tengah
+            offCtx.beginPath();
+            offCtx.moveTo(2, 0);
+            offCtx.lineTo(leafLen * 0.85, 0);
+            offCtx.lineWidth = 0.8;
+            offCtx.strokeStyle = 'rgba(210, 255, 160, 0.65)';
+            offCtx.stroke();
+            offCtx.restore();
+          });
+        }
+      });
+
+      // 2. Gambar Bunga Pelengkap Baby's Breath (bintik-bintik bunga putih-pink lembut di sela lily)
+      if (growth > 0.55) {
+        const bbScale = Math.min(1, (growth - 0.55) / 0.45);
+        babysBreath.forEach((cluster, cIdx) => {
+          const sway = Math.sin(elapsed * 1.4 + cIdx) * 4 + wind * 0.8;
+          const cx = baseX + (cluster.xOff + sway) * growth;
+          const cy = baseY + cluster.yOff * growth;
+
+          cluster.blossoms.forEach((b, bIdx) => {
+            const bx = cx + b.dx * bbScale;
+            const by = cy + b.dy * bbScale;
+
+            // Tangkai halus
+            offCtx.beginPath();
+            offCtx.moveTo(cx, cy + 12);
+            offCtx.lineTo(bx, by);
+            offCtx.lineWidth = 0.9;
+            offCtx.strokeStyle = 'rgba(130, 220, 95, 0.55)';
+            offCtx.stroke();
+
+            // Kuntum kecil 5 kelopak mini
+            offCtx.fillStyle = bIdx % 2 === 0 ? '#ffffff' : '#ffd6eb';
+            offCtx.beginPath();
+            offCtx.arc(bx, by, b.r * bbScale, 0, Math.PI * 2);
+            offCtx.fill();
+          });
+        });
+      }
+
+      // Ikatan pangkal batang & pita buket di bagian bawah
+      if (growth > 0.1) {
+        offCtx.fillStyle = '#4fb828';
+        offCtx.beginPath();
+        offCtx.roundRect(baseX - 9, baseY - 2, 18, 44 * growth, 6);
+        offCtx.fill();
+
+        // Pita pengikat buket
+        if (growth > 0.5) {
+          offCtx.fillStyle = '#ff85c2';
+          offCtx.beginPath();
+          offCtx.roundRect(baseX - 11, baseY + 12 * growth, 22, 6, 3);
+          offCtx.fill();
+        }
+      }
+
+      // 3. Gambar Bunga Lily Utama & Kuncup di ujung batang
+      bouquet.forEach((f, idx) => {
+        if (growth < 0.25) return;
+        const sway = Math.sin(elapsed * 1.4 + idx) * 5 + wind;
+        const fx = baseX + (f.xOff + sway) * growth;
+        const fy = baseY + f.yOff * growth;
+        const budGrow = Math.min(1, (growth - 0.2) / 0.75);
+
+        offCtx.save();
+        offCtx.translate(fx, fy);
+
+        if (f.bloom < 0.35) {
+          // Siluet kuncup lily tertutup dengan tulang kelopak jelas
+          offCtx.rotate(f.rot);
+          const bLen = f.size * 0.78 * budGrow;
+          const bWid = f.size * 0.25 * budGrow;
+
+          for (let k = -1; k <= 1; k++) {
+            offCtx.save();
+            offCtx.rotate(k * 0.14);
+            offCtx.beginPath();
+            offCtx.moveTo(0, 4);
+            offCtx.bezierCurveTo(-bWid, -bLen * 0.35, -bWid * 0.75, -bLen * 0.85, 0, -bLen);
+            offCtx.bezierCurveTo( bWid * 0.75, -bLen * 0.85,  bWid, -bLen * 0.35, 0, 4);
+            const bGrad = offCtx.createLinearGradient(0, 4, 0, -bLen);
+            bGrad.addColorStop(0, '#44ab22');
+            bGrad.addColorStop(0.62, '#9cf556');
+            bGrad.addColorStop(1, f.bloom > 0.15 ? '#ff99cc' : '#e8ffbd');
+            offCtx.fillStyle = bGrad;
+            offCtx.fill();
+            offCtx.lineWidth = 0.9;
+            offCtx.strokeStyle = 'rgba(225, 255, 175, 0.75)';
+            offCtx.stroke();
+            offCtx.restore();
+          }
+        } else {
+          // Bunga Lily Mekar Realistis 3D (6 kelopak berlekuk + 6 benang sari + putik)
+          offCtx.scale(1, f.scaleY);
+          const baseRot = f.rot + Math.sin(elapsed * 1.3 + idx) * 0.04;
+          const openFactor = Math.min(1, (f.bloom - 0.2) / 0.8);
+          const petalLen = f.size * (0.45 + 0.55 * openFactor) * budGrow;
+          const petalWid = f.size * (0.20 + 0.24 * openFactor) * budGrow;
+
+          // Lapis Belakang: 3 Kelopak Luar (Outer Tepals)
+          for (let i = 0; i < 3; i++) {
+            const ang = baseRot + (i * Math.PI * 2) / 3 + Math.PI / 3;
+            offCtx.save();
+            offCtx.rotate(ang);
+            drawPhotoRealisticPetal(offCtx, petalLen * 0.94, petalWid * 0.92, f.type, false, i);
+            offCtx.restore();
+          }
+
+          // Lapis Depan: 3 Kelopak Dalam (Inner Tepals) lebih lebar & bercahaya
+          for (let i = 0; i < 3; i++) {
+            const ang = baseRot + (i * Math.PI * 2) / 3;
+            offCtx.save();
+            offCtx.rotate(ang);
+            drawPhotoRealisticPetal(offCtx, petalLen, petalWid, f.type, true, i + 3);
+            offCtx.restore();
+          }
+
+          // Pusat Tenggorokan Bunga (Bayangan & Cahaya Dalam)
+          const coreGrad = offCtx.createRadialGradient(0, 0, 1, 0, 0, petalLen * 0.24);
+          coreGrad.addColorStop(0, '#eaffb0');
+          coreGrad.addColorStop(0.6, f.type === 'white' ? 'rgba(180,235,140,0.6)' : 'rgba(160,20,85,0.65)');
+          coreGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          offCtx.fillStyle = coreGrad;
+          offCtx.beginPath();
+          offCtx.arc(0, 0, petalLen * 0.24, 0, Math.PI * 2);
+          offCtx.fill();
+
+          // 6 Benang Sari (Stamen) Melengkung & Kepala Sari (Anther) Keemasan
+          if (openFactor > 0.35) {
+            const stLen = petalLen * 0.46 * openFactor;
+            for (let s = 0; s < 6; s++) {
+              const sAng = baseRot + (s * Math.PI) / 3 + 0.28;
+              const sx = Math.cos(sAng) * stLen;
+              const sy = Math.sin(sAng) * stLen;
+
+              offCtx.beginPath();
+              offCtx.moveTo(0, 0);
+              offCtx.quadraticCurveTo(sx * 0.5, sy * 0.5 - 3.5, sx, sy);
+              offCtx.lineWidth = 1.1;
+              offCtx.strokeStyle = '#e0ffad';
+              offCtx.stroke();
+
+              // Kepala sari oval kuning-oranye
+              offCtx.save();
+              offCtx.translate(sx, sy);
+              offCtx.rotate(sAng + 0.55);
+              offCtx.fillStyle = '#ffbe0b';
+              offCtx.beginPath();
+              offCtx.ellipse(0, 0, 3.6, 1.7, 0, 0, Math.PI * 2);
+              offCtx.fill();
+              offCtx.restore();
+            }
+
+            // Putik tengah (Stigma)
+            offCtx.fillStyle = '#fff8bd';
+            offCtx.beginPath();
+            offCtx.arc(0, 0, 3.0, 0, Math.PI * 2);
+            offCtx.fill();
+          }
+        }
+
+        offCtx.restore();
+      });
+
+      offCtx.restore();
+    }
+
+    // Konversi lukisan offscreen beresolusi tinggi menjadi grid ASCII bercahaya
+    function renderAsciiFromOffscreen() {
+      const ow = offCanvas.width;
+      const oh = offCanvas.height;
+      const imgData = offCtx.getImageData(0, 0, ow, oh).data;
+
+      ctx.font = 'bold 3.6px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let y = 0; y < oh; y++) {
+        for (let x = 0; x < ow; x++) {
+          const i = (y * ow + x) * 4;
+          const a = imgData[i + 3];
+          if (a < 22) continue;
+
+          const r = imgData[i];
+          const g = imgData[i + 1];
+          const b = imgData[i + 2];
+
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          const alphaNorm = a / 255;
+          const intensity = Math.min(1, lum * 0.85 + alphaNorm * 0.25);
+
+          const charIdx = Math.min(ASCII_RAMP.length - 1, Math.floor(intensity * ASCII_RAMP.length));
+          const ch = ASCII_RAMP[charIdx];
+
+          const px = x * GRID + GRID / 2;
+          const py = y * GRID + GRID / 2;
+
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(1, alphaNorm * 1.2)})`;
+          if (lum > 0.72) {
+            ctx.shadowColor = `rgb(${r}, ${g}, ${b})`;
+            ctx.shadowBlur = 5;
+          } else {
+            ctx.shadowBlur = 0;
+          }
+
+          ctx.fillText(ch, px, py);
+        }
+      }
+      ctx.shadowBlur = 0;
+    }
+
+    function triggerDissolve() {
+      if (fallingCells.length > 0) return;
+      const ow = offCanvas.width;
+      const oh = offCanvas.height;
+      const imgData = offCtx.getImageData(0, 0, ow, oh).data;
+
+      for (let y = 0; y < oh; y++) {
+        for (let x = 0; x < ow; x++) {
+          const i = (y * ow + x) * 4;
+          const a = imgData[i + 3];
+          if (a < 32) continue;
+
+          const r = imgData[i];
+          const g = imgData[i + 1];
+          const b = imgData[i + 2];
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          const charIdx = Math.min(ASCII_RAMP.length - 1, Math.floor(lum * ASCII_RAMP.length));
+
+          const px = x * GRID + GRID / 2;
+          const py = y * GRID + GRID / 2;
+
+          fallingCells.push({
+            x: px,
+            y: py,
+            vx: (Math.random() - 0.5) * 1.4,
+            vy: 0.5 + Math.random() * 2.6,
+            delay: (py / H) * 0.35 + Math.random() * 0.25,
+            char: ASCII_RAMP[charIdx],
+            r, g, b,
+            alpha: 1
+          });
+        }
+      }
+    }
+
+    function render(now) {
+      const elapsed = (now - startTime) / 1000;
+      ctx.clearRect(0, 0, W, H);
+
+      swipeWind *= 0.92;
+      const baseX = W * 0.5;
+
+      // 1. Partikel debu berkilau di latar belakang
+      for (let d of ambientDust) {
+        d.y += d.vy;
+        if (d.y < 0) d.y = H;
+        const alpha = 0.18 + 0.25 * Math.sin(elapsed * 2 + d.phase);
+        ctx.fillStyle = d.pink ? `rgba(255, 165, 215, ${alpha})` : `rgba(220, 238, 225, ${alpha})`;
+        ctx.fillRect(d.x, d.y, d.r, d.r);
+      }
+
+      // 2. Hujan karakter hijau di awal (0.0s - 1.6s)
+      if (elapsed < 1.7) {
+        ctx.font = 'bold 7px "JetBrains Mono", monospace';
+        const fadeOut = elapsed > 1.0 ? Math.max(0, 1 - (elapsed - 1.0) / 0.7) : 1;
+        for (let drop of rainDrops) {
+          drop.y += drop.speed;
+          for (let k = 0; k < drop.len; k++) {
+            const cy = drop.y - k * 7;
+            if (cy < 0 || cy > H * 0.62) continue;
+            const tailAlpha = (1 - k / drop.len) * drop.alpha * fadeOut;
+            ctx.fillStyle = k === 0
+              ? `rgba(215, 255, 155, ${tailAlpha})`
+              : `rgba(80, 195, 50, ${tailAlpha * 0.75})`;
+            const ch = ASCII_RAMP[(k + Math.floor(elapsed * 20)) % 7];
+            ctx.fillText(ch, drop.x, cy);
+          }
+        }
+      }
+
+      // Progres tumbuh batang & daun (0.15s -> 1.6s)
+      const growth = Math.max(0, Math.min(1, (elapsed - 0.15) / 1.45));
+
+      // Progres mekarnya bunga lily (mulai 1.8s -> mekar penuh di ~4.2s)
+      bouquet.forEach(f => {
+        if (elapsed > f.delay) {
+          const speed = isHolding ? 0.035 : 0.016;
+          f.bloom = Math.min(f.targetBloom, f.bloom + speed);
+        }
+      });
+
+      // Swirl partikel membentuk teks "for nana" (4.6s - 6.2s)
+      if (elapsed > 4.6 && elapsed < 6.2) {
+        const p = (elapsed - 4.6) / 1.6;
+        ctx.font = '6.5px "JetBrains Mono", monospace';
+        ctx.fillStyle = `rgba(255, 235, 245, ${Math.sin(p * Math.PI) * 0.85})`;
+        textSwirl.forEach(s => {
+          const curR = s.radius * (1 - p * 0.75);
+          const ang = s.angle + p * 4.5;
+          const sx = baseX + Math.cos(ang) * curR * 1.4;
+          const sy = H * 0.73 + Math.sin(ang) * curR * 0.45;
+          ctx.fillText(s.char, sx, sy);
+        });
+      }
+
+      if (elapsed > 5.6) {
+        dedication.classList.add('visible');
+      }
+      if (elapsed > 6.8 && elapsed < 17.5) {
+        hintBar.classList.add('visible');
+      } else {
+        hintBar.classList.remove('visible');
+      }
+
+      // Gugur setelah 18 detik (atau saat diklik ganda)
+      const isDissolving = elapsed > 18.0 || manualDissolve;
+
+      if (!isDissolving) {
+        drawBouquetToOffscreen(growth, swipeWind, elapsed);
+        renderAsciiFromOffscreen();
+      } else {
+        triggerDissolve();
+        dedication.classList.add('centered');
+
+        ctx.font = 'bold 3.6px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        for (let cell of fallingCells) {
+          if (cell.delay > 0) {
+            cell.delay -= 0.016;
+          } else {
+            cell.x += cell.vx;
+            cell.y += cell.vy;
+            cell.vy += 0.075;
+            cell.alpha = Math.max(0, cell.alpha - 0.013);
+          }
+
+          if (cell.alpha > 0.02) {
+            ctx.globalAlpha = cell.alpha;
+            if (cell.y > H * 0.66) {
+              ctx.fillStyle = '#68c938';
+            } else {
+              ctx.fillStyle = `rgb(${cell.r}, ${cell.g}, ${cell.b})`;
+            }
+            ctx.fillText(cell.char, cell.x, cell.y);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    // Interaksi: Tap kuncup untuk mekar, Hold percepat mekar, Swipe angin, Double tap untuk gugurkan
+    let pointerDownX = 0;
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      isHolding = true;
+      pointerDownX = e.clientX;
+
+      const rect = stage.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      const clickY = e.clientY - rect.top;
+      const baseX = W * 0.5;
+      const baseY = H * 0.59;
+
+      bouquet.forEach(f => {
+        const fx = baseX + f.xOff;
+        const fy = baseY + f.yOff;
+        if (Math.hypot(clickX - fx, clickY - fy) < 60) {
+          f.type = 'pink';
+          f.targetBloom = 1.0;
+          f.bloom = Math.min(1.0, f.bloom + 0.45);
+        }
+      });
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+      if (!isHolding) return;
+      const dx = e.clientX - pointerDownX;
+      swipeWind = Math.max(-28, Math.min(28, dx * 0.25));
+    });
+
+    window.addEventListener('pointerup', () => {
+      isHolding = false;
+    });
+
+    stage.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      manualDissolve = true;
+    });
+
+    document.getElementById('replayBtn').addEventListener('click', initScene);
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
 
